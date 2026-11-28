@@ -1,4 +1,6 @@
 import React, { useState, useEffect, useCallback, useRef } from 'react';
+import { Capacitor } from '@capacitor/core';
+import { Geolocation } from '@capacitor/geolocation';
 import {
   AlertTriangle,
   RefreshCw,
@@ -46,220 +48,27 @@ import { BackToTop } from './components/BackToTop';
 import { Footer } from './components/Footer';
 import { WeatherPlanner } from './components/WeatherPlanner';
 
-export default function App() {
-  // Application State
-  const [currentCity, setCurrentCity] = useState<GeoLocation>(() => getStoredDefaultCity());
-  const [weather, setWeather] = useState<WeatherData | null>(null);
-  const [isLoading, setIsLoading] = useState<boolean>(true);
-  const [isRefreshing, setIsRefreshing] = useState<boolean>(false);
-  const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
-  // Settings & Preferences
-  const [tempUnit, setTempUnit] = useState<TemperatureUnit>(() => getStoredTempUnit());
-  const [theme, setTheme] = useState<ThemeMode>(() => getStoredTheme());
-  const [currentTab, setCurrentTab] = useState<string>('dashboard');
-
-  // Favorites & History
-  const [favorites, setFavorites] = useState<GeoLocation[]>(() => getStoredFavorites());
-  const [searchHistory, setSearchHistory] = useState<GeoLocation[]>(() => getStoredHistory());
-  const [isFavoritesOpen, setIsFavoritesOpen] = useState<boolean>(false);
-
-  // First-Entrance Location Permission Prompt
-  const [showLocationPrompt, setShowLocationPrompt] = useState<boolean>(false);
-
-  // Device & Network states
-  const [isLocating, setIsLocating] = useState<boolean>(false);
-  const [isOffline, setIsOffline] = useState<boolean>(!navigator.onLine);
-  const [noticeMessage, setNoticeMessage] = useState<string | null>(null);
-
-  const abortControllerRef = useRef<AbortController | null>(null);
-  const requestIdRef = useRef(0);
-  const weatherRef = useRef<WeatherData | null>(null);
-
-  // Sync theme with HTML documentElement
-  useEffect(() => {
-    const root = document.documentElement;
-    root.classList.toggle('dark', theme === 'dark');
-    root.classList.toggle('light', theme === 'light');
-    setStoredTheme(theme);
-  }, [theme]);
-
-  // First Visit Check: prompt for location permission on first entrance
-  useEffect(() => {
-    try {
-      const alreadyPrompted = localStorage.getItem('atmos_location_prompted_v1');
-      if (!alreadyPrompted) {
-        // Show permission prompt modal after layout mounts
-        const timer = setTimeout(() => {
-          setShowLocationPrompt(true);
-        }, 500);
-        return () => clearTimeout(timer);
-      }
-    } catch (e) {
-      console.warn('LocalStorage access notice:', e);
+async function getDevicePosition() {
+  const options = { timeout: 4500, enableHighAccuracy: true, maximumAge: 60000 };
+  if (Capacitor.isNativePlatform()) {
+    let permissions = await Geolocation.checkPermissions();
+    if (permissions.location !== 'granted' && permissions.coarseLocation !== 'granted') {
+      permissions = await Geolocation.requestPermissions();
     }
-  }, []);
-
-  // Main Weather Loader. Request IDs stop stale requests from overwriting
-  // newer results or clearing their loading indicators.
-  const loadWeather = useCallback(
-    async (location: GeoLocation, forceRefresh: boolean = false) => {
-      abortControllerRef.current?.abort();
-      const controller = new AbortController();
-      abortControllerRef.current = controller;
-      const requestId = ++requestIdRef.current;
-      const timeoutId = setTimeout(() => controller.abort(), 20000);
-
-      if (!weatherRef.current) setIsLoading(true);
-      else setIsRefreshing(true);
-      setErrorMessage(null);
-
-      try {
-        const data = await fetchWeatherData(location, forceRefresh, controller.signal);
-        if (requestId !== requestIdRef.current) return;
-        weatherRef.current = data;
-        setWeather(data);
-        setCurrentCity(data.location);
-        setStoredDefaultCity(data.location);
-      } catch (err: unknown) {
-        if (requestId !== requestIdRef.current) return;
-        if (err instanceof Error && err.name === 'AbortError') {
-          setErrorMessage('The weather request took too long. Please check your connection and try again.');
-          return;
-        }
-        console.error('Failed to load weather:', err);
-        setErrorMessage(err instanceof Error ? err.message : 'Weather could not be loaded. Check your connection and try again.');
-      } finally {
-        clearTimeout(timeoutId);
-        if (requestId === requestIdRef.current) {
-          setIsLoading(false);
-          setIsRefreshing(false);
-        }
-      }
-    },
-    []
-  );
-
-  useEffect(() => () => {
-    requestIdRef.current += 1;
-    abortControllerRef.current?.abort();
-  }, []);
-
-  // Online / Offline listeners
-  useEffect(() => {
-    const handleOnline = () => {
-      setIsOffline(false);
-      setNoticeMessage('Connection restored. Updating weather...');
-      void loadWeather(currentCity, true);
-      setTimeout(() => setNoticeMessage(null), 4000);
-    };
-    const handleOffline = () => {
-      setIsOffline(true);
-      setNoticeMessage('You are offline. Showing the latest available weather.');
-    };
-    window.addEventListener('online', handleOnline);
-    window.addEventListener('offline', handleOffline);
-    return () => {
-      window.removeEventListener('online', handleOnline);
-      window.removeEventListener('offline', handleOffline);
-    };
-  }, [currentCity, loadWeather]);
-
-  useEffect(() => {
-    void loadWeather(currentCity);
-  }, [currentCity.latitude, currentCity.longitude, loadWeather]);
-
-  // City selection handler (from search, map pin drop, or favorites)
-  const handleSelectCity = (location: GeoLocation) => {
-    setCurrentCity(location);
-    const updatedHistory = addToSearchHistory(location);
-    setSearchHistory(updatedHistory);
-    setNoticeMessage(`Loaded station: ${location.name}`);
-    setTimeout(() => setNoticeMessage(null), 3000);
-  };
-
-  // Unit toggle handler
-  const handleToggleTempUnit = () => {
-    const newUnit = tempUnit === 'celsius' ? 'fahrenheit' : 'celsius';
-    setTempUnit(newUnit);
-    setStoredTempUnit(newUnit);
-  };
-
-  // Theme toggle handler
-  const handleToggleTheme = () => {
-    const newTheme = theme === 'dark' ? 'light' : 'dark';
-    setTheme(newTheme);
-  };
-
-  // Favorite toggle handler
-  const handleToggleFavorite = (location: GeoLocation) => {
-    const exists = favorites.some((f) => f.id === location.id);
-    if (exists) {
-      const updated = removeFavorite(location.id);
-      setFavorites(updated);
-    } else {
-      const updated = saveFavorite(location);
-      setFavorites(updated);
+    if (permissions.location !== 'granted' && permissions.coarseLocation !== 'granted') {
+      const denied = new Error('Location permission was not granted.') as Error & { code: number };
+      denied.code = 1;
+      throw denied;
     }
-  };
-
-  // Geolocation multi-stage detection handler:
-  // Stage 1: Prioritize high-accuracy GPS with a snappy 4500ms timeout
-  // Stage 2: Transparently fall back to IP-based estimation if GPS times out, is denied, or fails
-  // Safety: Strict timeout guard guarantees user is never left in a blocking loading state
-  const handleDetectLocation = async () => {
-    setIsLocating(true);
-    setNoticeMessage('Acquiring pinpoint GPS fix...');
-
-    const completeLocation = (loc: GeoLocation, msg: string) => {
-      handleSelectCity(loc);
-      setNoticeMessage(msg);
-      setIsLocating(false);
-      setShowLocationPrompt(false);
-      try {
-        localStorage.setItem('atmos_location_prompted_v1', 'true');
-      } catch {}
-      setTimeout(() => setNoticeMessage(null), 5000);
-    };
-
-    const tryIpFallback = async (reason?: string) => {
-      try {
-        setNoticeMessage('Estimating location via network IP...');
-        const ipLoc = await fetchIpLocation();
-        completeLocation(
-          ipLoc,
-          reason
-            ? `Located via IP network (${ipLoc.name}): ${reason}`
-            : `Located via IP network: ${ipLoc.name}`
-        );
-      } catch {
-        setIsLocating(false);
-        setShowLocationPrompt(false);
-        try {
-          localStorage.setItem('atmos_location_prompted_v1', 'true');
-        } catch {}
-        setNoticeMessage('Could not detect location. You can search any city or coordinates manually.');
-        setTimeout(() => setNoticeMessage(null), 5000);
-      }
-    };
-
-    if (!navigator.geolocation) {
-      await tryIpFallback('GPS not supported on device');
+    return Geolocation.getCurrentPosition(options);
+  }
+  return new Promise<GeolocationPosition>((resolve, reject) => {
+    if (!Capacitor.isNativePlatform() && !navigator.geolocation) {
+      reject(new Error('GPS is not supported by this browser.'));
       return;
     }
-
-    let isResolved = false;
-
-    // Safety guard timeout in case navigator.geolocation hangs indefinitely
-    const safetyGuard = setTimeout(() => {
-      if (!isResolved) {
-        isResolved = true;
-        tryIpFallback('GPS fix timed out');
-      }
-    }, 5000);
-
-    navigator.geolocation.getCurrentPosition(
-      async (position) => {
+    void getDevicePosition().then(async (position) => {
         if (isResolved) return;
         isResolved = true;
         clearTimeout(safetyGuard);
@@ -285,25 +94,20 @@ export default function App() {
             `Pinpoint GPS acquired: ${latitude.toFixed(4)}°, ${longitude.toFixed(4)}°`
           );
         }
-      },
-      async (error) => {
+    }).catch(async (error: any) => {
         if (isResolved) return;
         isResolved = true;
         clearTimeout(safetyGuard);
 
-        // Fall back gracefully to IP estimation instead of leaving user stuck
         const reason =
-          error.code === error.PERMISSION_DENIED
+          error?.code === 1 || error?.code === error?.PERMISSION_DENIED
             ? 'GPS permission not granted'
-            : error.code === error.TIMEOUT
+            : error?.code === 3 || error?.code === error?.TIMEOUT
             ? 'GPS request timed out'
             : 'Satellite signal unavailable';
 
         await tryIpFallback(reason);
-      },
-      { timeout: 4500, enableHighAccuracy: true, maximumAge: 60000 }
-    );
-  };
+      });  };
 
   const handleDismissLocationPrompt = () => {
     setShowLocationPrompt(false);
