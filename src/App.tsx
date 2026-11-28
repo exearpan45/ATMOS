@@ -1,4 +1,6 @@
 import React, { useState, useEffect, useCallback, useRef } from 'react';
+import { Capacitor } from '@capacitor/core';
+import { Geolocation } from '@capacitor/geolocation';
 import {
   AlertTriangle,
   RefreshCw,
@@ -45,6 +47,30 @@ import { WeatherAlertBanner } from './components/WeatherAlertBanner';
 import { BackToTop } from './components/BackToTop';
 import { Footer } from './components/Footer';
 import { WeatherPlanner } from './components/WeatherPlanner';
+
+
+async function getDevicePosition() {
+  const options = { timeout: 10000, enableHighAccuracy: true, maximumAge: 60000 };
+  if (Capacitor.isNativePlatform()) {
+    let permissions = await Geolocation.checkPermissions();
+    if (permissions.location !== 'granted' && permissions.coarseLocation !== 'granted') {
+      permissions = await Geolocation.requestPermissions();
+    }
+    if (permissions.location !== 'granted' && permissions.coarseLocation !== 'granted') {
+      const denied = new Error('Location permission was not granted.') as Error & { code: number };
+      denied.code = 1;
+      throw denied;
+    }
+    return Geolocation.getCurrentPosition(options);
+  }
+  return new Promise<GeolocationPosition>((resolve, reject) => {
+    if (!navigator.geolocation) {
+      reject(new Error('GPS is not supported by this browser.'));
+      return;
+    }
+    navigator.geolocation.getCurrentPosition(resolve, reject, options);
+  });
+}
 
 export default function App() {
   // Application State
@@ -243,7 +269,7 @@ export default function App() {
       }
     };
 
-    if (!navigator.geolocation) {
+    if (!Capacitor.isNativePlatform() && !navigator.geolocation) {
       await tryIpFallback('GPS not supported on device');
       return;
     }
@@ -256,10 +282,9 @@ export default function App() {
         isResolved = true;
         tryIpFallback('GPS fix timed out');
       }
-    }, 5000);
+    }, 15000);
 
-    navigator.geolocation.getCurrentPosition(
-      async (position) => {
+    void getDevicePosition().then(async (position) => {
         if (isResolved) return;
         isResolved = true;
         clearTimeout(safetyGuard);
@@ -285,24 +310,20 @@ export default function App() {
             `Pinpoint GPS acquired: ${latitude.toFixed(4)}°, ${longitude.toFixed(4)}°`
           );
         }
-      },
-      async (error) => {
+    }).catch(async (error: any) => {
         if (isResolved) return;
         isResolved = true;
         clearTimeout(safetyGuard);
 
-        // Fall back gracefully to IP estimation instead of leaving user stuck
         const reason =
-          error.code === error.PERMISSION_DENIED
+          error?.code === 1 || error?.code === error?.PERMISSION_DENIED
             ? 'GPS permission not granted'
-            : error.code === error.TIMEOUT
+            : error?.code === 3 || error?.code === error?.TIMEOUT
             ? 'GPS request timed out'
             : 'Satellite signal unavailable';
 
         await tryIpFallback(reason);
-      },
-      { timeout: 4500, enableHighAccuracy: true, maximumAge: 60000 }
-    );
+      });
   };
 
   const handleDismissLocationPrompt = () => {
