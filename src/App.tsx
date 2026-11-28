@@ -50,7 +50,7 @@ import { WeatherPlanner } from './components/WeatherPlanner';
 
 
 async function getDevicePosition() {
-  const options = { timeout: 4500, enableHighAccuracy: true, maximumAge: 60000 };
+  const options = { timeout: 10000, enableHighAccuracy: true, maximumAge: 60000 };
   if (Capacitor.isNativePlatform()) {
     let permissions = await Geolocation.checkPermissions();
     if (permissions.location !== 'granted' && permissions.coarseLocation !== 'granted') {
@@ -282,7 +282,7 @@ export default function App() {
         isResolved = true;
         tryIpFallback('GPS fix timed out');
       }
-    }, 5000);
+    }, 15000);
 
     void getDevicePosition().then(async (position) => {
         if (isResolved) return;
@@ -323,7 +323,8 @@ export default function App() {
             : 'Satellite signal unavailable';
 
         await tryIpFallback(reason);
-      });  };
+      });
+  };
 
   const handleDismissLocationPrompt = () => {
     setShowLocationPrompt(false);
