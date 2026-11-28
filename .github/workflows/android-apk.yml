@@ -53,6 +53,9 @@ jobs:
       - name: Generate Android project
         run: npx cap add android
 
+      - name: Rasterize ATMOS app icon
+        run: node --input-type=module -e "import sharp from 'sharp'; await sharp('assets/atmos-icon.svg').resize(1024, 1024).png().toFile('assets/icon.png')"
+
       - name: Generate ATMOS launcher icons
         run: npx capacitor-assets generate --android
 
