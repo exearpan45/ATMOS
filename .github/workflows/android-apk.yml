@@ -53,6 +53,9 @@ jobs:
       - name: Generate Android project
         run: npx cap add android
 
+      - name: Generate ATMOS launcher icons
+        run: npx capacitor-assets generate --android
+
       - name: Sync native Android project
         run: npx cap sync android
 
