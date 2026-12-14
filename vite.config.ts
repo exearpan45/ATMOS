@@ -4,8 +4,10 @@ import path from 'path';
 import { defineConfig } from 'vite';
 
 export default defineConfig(() => ({
-  // Relative asset paths keep the build portable across GitHub Pages and Cloudflare Pages.
-  base: './',
+  // ATMOS is a GitHub Pages project site served from /ATMOS/.
+  // An explicit base prevents production bundles from requesting /assets
+  // or resolving assets relative to nested routes.
+  base: '/ATMOS/',
   plugins: [react(), tailwindcss()],
   resolve: {
     alias: {
